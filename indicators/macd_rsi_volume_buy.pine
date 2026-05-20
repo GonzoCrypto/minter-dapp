@@ -1,0 +1,131 @@
+//@version=5
+indicator(title="MACD + RSI + Volume Buy Signal", shorttitle="MRV Buy", overlay=false, max_bars_back=500)
+
+// ─────────────────────────────────────────────
+// INPUTS
+// ─────────────────────────────────────────────
+
+// MACD
+macd_fast       = input.int(12,  "MACD Fast Length",   group="MACD")
+macd_slow       = input.int(26,  "MACD Slow Length",   group="MACD")
+macd_signal     = input.int(9,   "MACD Signal Length", group="MACD")
+
+// RSI
+rsi_length      = input.int(14,  "RSI Length",         group="RSI")
+rsi_ob          = input.int(70,  "Overbought",         group="RSI", minval=50, maxval=100)
+rsi_os          = input.int(30,  "Oversold",           group="RSI", minval=0,  maxval=50)
+
+// Volume
+vol_ma_length   = input.int(20,  "Volume MA Length",   group="Volume")
+vol_multiplier  = input.float(1.5, "Volume Spike Multiplier", group="Volume", step=0.1)
+
+// Buy signal conditions (all three must align by default, or relax)
+require_all     = input.bool(true, "Require All 3 Conditions for Buy", group="Signal")
+
+// ─────────────────────────────────────────────
+// MACD CALCULATION
+// ─────────────────────────────────────────────
+
+[macd_line, signal_line, hist] = ta.macd(close, macd_fast, macd_slow, macd_signal)
+
+macd_bullish    = ta.crossover(macd_line, signal_line)
+macd_above_zero = macd_line > 0
+
+// ─────────────────────────────────────────────
+// RSI CALCULATION
+// ─────────────────────────────────────────────
+
+rsi_val         = ta.rsi(close, rsi_length)
+
+rsi_oversold    = rsi_val < rsi_os
+rsi_recovering  = ta.crossover(rsi_val, rsi_os)  // crossed back above oversold line
+
+// ─────────────────────────────────────────────
+// VOLUME CALCULATION
+// ─────────────────────────────────────────────
+
+vol_ma          = ta.sma(volume, vol_ma_length)
+vol_spike       = volume > vol_ma * vol_multiplier
+
+// ─────────────────────────────────────────────
+// BUY SIGNAL LOGIC
+// ─────────────────────────────────────────────
+
+// Individual conditions
+cond_macd   = macd_bullish                          // MACD line crosses above signal
+cond_rsi    = rsi_val <= rsi_os + 5 or rsi_recovering // RSI in/near oversold zone
+cond_vol    = vol_spike                             // Volume above average spike level
+
+buy_signal  = require_all
+             ? (cond_macd and cond_rsi and cond_vol)
+             : ((cond_macd and cond_rsi) or (cond_macd and cond_vol) or (cond_rsi and cond_vol))
+
+// ─────────────────────────────────────────────
+// MACD PANEL
+// ─────────────────────────────────────────────
+
+hline(0, "Zero Line", color=color.gray, linestyle=hline.style_dashed)
+
+hist_color = hist >= 0
+             ? (hist > hist[1] ? color.new(color.green, 20) : color.new(color.green, 60))
+             : (hist < hist[1] ? color.new(color.red,   20) : color.new(color.red,   60))
+
+plot(hist,        "Histogram",   style=plot.style_columns, color=hist_color)
+plot(macd_line,   "MACD",        color=color.new(color.blue,  0), linewidth=2)
+plot(signal_line, "Signal",      color=color.new(color.orange, 0), linewidth=1)
+
+// ─────────────────────────────────────────────
+// RSI PANEL  (scaled 0-100, drawn on same pane offset)
+// ─────────────────────────────────────────────
+
+rsi_scaled = (rsi_val / 100) * 2 - 1   // rescale RSI 0-100 → -1 to +1 to overlay in MACD pane
+
+plot(rsi_scaled, "RSI (scaled)", color=color.new(color.purple, 30), linewidth=1, display=display.none)
+
+// ─────────────────────────────────────────────
+// VOLUME PANEL  (normalised bar, drawn as background shade)
+// ─────────────────────────────────────────────
+
+vol_norm    = (volume / vol_ma - 1)     // 0 = at average, positive = above
+bgcolor(vol_spike ? color.new(color.teal, 88) : na, title="Volume Spike BG")
+
+// ─────────────────────────────────────────────
+// BUY SIGNAL MARKERS
+// ─────────────────────────────────────────────
+
+plotshape(buy_signal, title="BUY Signal",
+         style=shape.labelup,
+         location=location.bottom,
+         color=color.new(color.lime, 0),
+         textcolor=color.white,
+         text="BUY",
+         size=size.normal)
+
+// Alert
+alertcondition(buy_signal, title="MRV Buy Alert",
+               message="MRV Buy Signal — MACD crossover + RSI oversold + Volume spike")
+
+// ─────────────────────────────────────────────
+// INFORMATION TABLE
+// ─────────────────────────────────────────────
+
+var table info = table.new(position.top_right, 2, 4,
+     border_width=1,
+     border_color=color.new(color.gray, 50),
+     bgcolor=color.new(color.black, 70))
+
+if barstate.islast
+    table.cell(info, 0, 0, "Indicator", text_color=color.gray,  text_size=size.small)
+    table.cell(info, 1, 0, "Status",    text_color=color.gray,  text_size=size.small)
+
+    table.cell(info, 0, 1, "MACD Cross", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 1, cond_macd ? "✓" : "–",
+         text_color=cond_macd ? color.lime : color.gray, text_size=size.small)
+
+    table.cell(info, 0, 2, "RSI Zone", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 2, cond_rsi ? "✓" : "–",
+         text_color=cond_rsi ? color.lime : color.gray, text_size=size.small)
+
+    table.cell(info, 0, 3, "Vol Spike", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 3, cond_vol ? "✓" : "–",
+         text_color=cond_vol ? color.lime : color.gray, text_size=size.small)
